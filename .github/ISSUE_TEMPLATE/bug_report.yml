@@ -1,0 +1,23 @@
+name: Bug report
+description: Something shows the wrong state, fails to install or crashes
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: DshBar, macOS, and the agent with its version
+      placeholder: DshBar 0.3.1, macOS 15.6, Claude Code 2.1.347
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: In the popover, open Diagnostics and choose Copy diagnostics. Please check it for anything private before posting.
+      render: text

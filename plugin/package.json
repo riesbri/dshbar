@@ -1,0 +1,32 @@
+{
+  "name": "dsh-plugin-dshbar",
+  "version": "0.3.1",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/riesbri/dshbar.git",
+    "directory": "plugin"
+  },
+  "description": "Opt-in, read-only DeepSeek Harness plugin that publishes private per-session status snapshots for the DshBar macOS menu bar app",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["src", "cordis.patch.yml"],
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1"
+  },
+  "os": ["darwin"],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

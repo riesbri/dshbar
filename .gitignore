@@ -1,0 +1,9 @@
+/.build/
+/.swiftpm/
+.DS_Store
+DshBar-*.zip
+DshBar-*.zip.sha256
+/.worktrees/
+node_modules/
+__pycache__/
+*.pyc

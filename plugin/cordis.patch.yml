@@ -1,0 +1,3 @@
+- insert:
+    - id: dshbar-status
+      name: dsh-plugin-dshbar

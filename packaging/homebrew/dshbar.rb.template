@@ -1,0 +1,34 @@
+cask "dshbar" do
+  version "__VERSION__"
+  sha256 "__SHA256__"
+
+  url "https://github.com/riesbri/dshbar/releases/download/v#{version}/DshBar-#{version}-arm64.zip"
+  name "DshBar"
+  desc "Menu bar status for local coding agent sessions"
+  homepage "https://github.com/riesbri/dshbar"
+
+  depends_on arch: :arm64
+  depends_on macos: ">= :sonoma"
+
+  app "DshBar.app"
+
+  caveats <<~EOS
+    Open DshBar from the menu bar to connect your agents. The same installers can be
+    run from a terminal:
+      #{appdir}/DshBar.app/Contents/Resources/install-harness-plugin.sh
+      #{appdir}/DshBar.app/Contents/Resources/INSTALL.txt
+
+    If you installed plugin generations or hook copies under
+    ~/Library/Application Support/DshBar, run the bundled uninstallers
+    (--uninstall) before removing the app so Harness/Claude/Codex profiles do
+    not keep registrations pointing at removed copies.
+  EOS
+
+  zap trash: [
+    "~/Library/Application Support/DshBar",
+    "~/Library/Caches/dsh-status-v2",
+    "~/Library/Caches/dshline-rust-status-v1",
+    "~/Library/Group Containers/group.dev.dshline.dshbar",
+    "~/Library/Preferences/dev.dshline.dshbar.plist",
+  ]
+end

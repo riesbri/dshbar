@@ -1,0 +1,209 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+# Only the publish job may write; building and testing run with a read-only token.
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build Apple Silicon release
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        run: |
+          sh -n scripts/install-harness-plugin.sh
+          sh -n scripts/install-claude-code-hooks.sh
+          sh -n scripts/install-codex-hooks.sh
+          sh -n scripts/install-cli.sh
+          sh -n scripts/test-cli.sh
+          sh -n scripts/test-claude-installer.sh
+          sh -n scripts/test-codex-installer.sh
+          sh -n scripts/update-homebrew-cask.sh
+          sh -n scripts/test-homebrew-cask.sh
+          sh scripts/test-homebrew-cask.sh
+          swift build --product dshbar-status-writer
+          ./build-app.sh --test
+      - name: Build, sign and verify release archive
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ./build-app.sh --release "$version"
+          unzip -l "DshBar-$version-arm64.zip"
+          shasum -a 256 -c "DshBar-$version-arm64.zip.sha256"
+          sh scripts/test-install.sh "DshBar-$version-arm64.zip"
+      - name: Verify the embedded installer resolves its own app
+        run: |
+          set -eu
+          installer="$GITHUB_WORKSPACE/.build/DshBar.app/Contents/Resources/install-harness-plugin.sh"
+          app="$GITHUB_WORKSPACE/.build/DshBar.app"
+          test -x "$installer"
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          mkdir -p "$scratch/root" "$scratch/harness-home" "$scratch/support" "$scratch/cwd" "$scratch/bin"
+          cat > "$scratch/bin/dsh" <<'SH'
+          #!/bin/sh
+          set -eu
+          verb=
+          spec=
+          profile=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              plugin) shift ;;
+              --profile) profile=$2; shift 2 ;;
+              --dump-config) verb=dump; shift ;;
+              add) verb=add; shift; spec=${1:-}; if [ $# -gt 0 ]; then shift; fi ;;
+              remove) verb=remove; shift; if [ $# -gt 0 ]; then shift; fi ;;
+              *) shift ;;
+            esac
+          done
+          plugin="$DSH_HOME/profiles/$profile/node_modules/dsh-plugin-dshbar"
+          case "$verb" in
+            dump)
+              test -f "$plugin/package.json" || exit 1
+              helper=$(sed -n 's/^[[:space:]]*helper: //p' "$plugin/cordis.patch.yml" | tr -d "'")
+              printf -- '- id: dshbar-status\n  config:\n    helper: %s\n' "$helper"
+              ;;
+            add)
+              src=${spec#file:}
+              rm -rf "$plugin"
+              mkdir -p "$(dirname "$plugin")"
+              cp -R "$src" "$plugin"
+              printf '{"dependencies":{"dsh-plugin-dshbar":"%s"},"dsh":{"profile":{"bundles":["dsh-plugin-dshbar"]}}}\n' "$spec" > "$DSH_HOME/profiles/$profile/package.json"
+              ;;
+            remove)
+              rm -rf "$plugin"
+              mkdir -p "$DSH_HOME/profiles/$profile"
+              printf '{"dependencies":{},"dsh":{"profile":{"bundles":[]}}}\n' > "$DSH_HOME/profiles/$profile/package.json"
+              ;;
+          esac
+          SH
+          chmod +x "$scratch/bin/dsh"
+          run_installer() {
+            (cd "$scratch/cwd" && env -u DSHLINE_STATUS_EXPORT HOME="$scratch/home" \
+              DSHBAR_SUPPORT_DIR="$scratch/support" "$installer" \
+              --root "$scratch/root" --home "$scratch/harness-home" \
+              --dsh "$scratch/bin/dsh" --profile headless "$@")
+          }
+          check_installed() {
+            installed="$scratch/harness-home/profiles/headless/node_modules/dsh-plugin-dshbar"
+            test -f "$installed/src/index.js"
+            cmp "$app/Contents/Resources/harness-plugin/src/index.js" "$installed/src/index.js"
+            grep -q 'dshbar-status-writer' "$installed/cordis.patch.yml"
+            support_real=$(cd "$scratch/support" && pwd -P)
+            grep -Fq "$support_real/" "$installed/cordis.patch.yml"
+            stable=$(find "$scratch/support" -path '*/HarnessPlugin*/src/index.js' -print -quit)
+            test -n "$stable"
+            cmp "$app/Contents/Resources/harness-plugin/src/index.js" "$stable"
+            helper=$(find "$scratch/support" -path '*/Helpers/dshbar-status-writer' -print -quit)
+            test -n "$helper"
+            cmp "$app/Contents/Helpers/dshbar-status-writer" "$helper"
+          }
+          check_uninstalled() {
+            test ! -e "$scratch/harness-home/profiles/headless/node_modules/dsh-plugin-dshbar"
+            if [ -d "$scratch/support" ]; then
+              test -z "$(find "$scratch/support" -mindepth 1 -print -quit)"
+            fi
+          }
+          # No --app, and a cwd outside the bundle: only bundle-relative discovery can succeed.
+          run_installer
+          check_installed
+          run_installer --uninstall
+          check_uninstalled
+          # The explicit --app path must keep working.
+          run_installer --app "$app"
+          check_installed
+          run_installer --uninstall
+          check_uninstalled
+      - name: Verify the bundled Claude Code installer resolves its own app
+        run: |
+          sh scripts/test-claude-installer.sh \
+            "$GITHUB_WORKSPACE/.build/DshBar.app/Contents/Resources/install-claude-code-hooks.sh" -
+      - name: Verify the bundled Codex installer resolves its own app
+        run: |
+          sh scripts/test-codex-installer.sh \
+            "$GITHUB_WORKSPACE/.build/DshBar.app/Contents/Resources/install-codex-hooks.sh" -
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DshBar-release
+          path: |
+            DshBar-*-arm64.zip
+            DshBar-*-arm64.zip.sha256
+
+  publish:
+    name: Publish GitHub release
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: DshBar-release
+      # Attestations are not available to private repositories on personal plans.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: DshBar-*-arm64.zip
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            "DshBar-$version-arm64.zip" \
+            "DshBar-$version-arm64.zip.sha256" \
+            --title "DshBar $GITHUB_REF_NAME" \
+            --generate-notes
+
+  homebrew:
+    name: Update Homebrew cask tap
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: DshBar-release
+      - name: Update Homebrew cask tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          tap_repo="${HOMEBREW_TAP_REPO:-riesbri/homebrew-tap}"
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          sh scripts/update-homebrew-cask.sh "$version" "DshBar-$version-arm64.zip" --tap-dir "$scratch/tap"
+          if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+            printf 'HOMEBREW_TAP_TOKEN is not configured; rendered Casks/dshbar.rb for %s but skipped pushing to %s.\n' "$version" "$tap_repo"
+            exit 0
+          fi
+          auth=$(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 | tr -d '\n')
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" clone --depth 1 "https://github.com/${tap_repo}.git" "$scratch/tap-repo"
+          mkdir -p "$scratch/tap-repo/Casks"
+          cp "$scratch/tap/Casks/dshbar.rb" "$scratch/tap-repo/Casks/dshbar.rb"
+          cd "$scratch/tap-repo"
+          git add Casks/dshbar.rb
+          if git diff --cached --quiet -- Casks/dshbar.rb; then
+            printf 'Homebrew tap already at %s.\n' "$version"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update dshbar to ${version}"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" push origin HEAD

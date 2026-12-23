@@ -1,0 +1,160 @@
+DshBar installation
+===================
+
+This archive contains:
+
+  DshBar.app                      the menu bar app (arm64, ad-hoc signed)
+  install-claude-code-hooks.sh    connects Claude Code
+  install-codex-hooks.sh          connects Codex
+  install-harness-plugin.sh       connects DeepSeek Harness
+  install-cli.sh                  puts the dshbar command on your PATH
+  INSTALL.txt, LICENSE
+
+The app also contains these files, in DshBar.app/Contents/Resources/, so you
+can delete the archive after installing.
+
+Full documentation: https://github.com/riesbri/dshbar
+
+The quickest way to install or update is this command, which needs no archive:
+
+  curl -fsSL https://raw.githubusercontent.com/riesbri/dshbar/main/install.sh | sh
+
+1. Install the app
+------------------
+
+You need macOS 14 or newer on Apple silicon. Download the .zip and the
+.zip.sha256 file from the Releases page.
+
+  version=0.3.1        # the version you downloaded, without the leading v
+  cd ~/Downloads
+  shasum -a 256 -c "DshBar-$version-arm64.zip.sha256"
+  unzip "DshBar-$version-arm64.zip"
+
+Quit any running copy, move DshBar.app to /Applications and open it.
+
+DshBar is not notarized by Apple, so macOS blocks the first launch. Try to
+open it once, then choose Open Anyway in System Settings > Privacy & Security.
+On macOS 14 you can also right-click the app and choose Open. Or run:
+
+  xattr -dr com.apple.quarantine /Applications/DshBar.app
+
+DshBar has no window or Dock icon. Look for it in the menu bar.
+
+Launch at login and update checks are off until you turn them on in
+Preferences.
+
+2. Connect your agents
+----------------------
+
+The easiest way is the Connect buttons in DshBar's menu bar popover. The
+scripts below do the same from a terminal.
+
+Each installer is optional and changes only the agent it is for. Run them
+from the archive, or from inside the app as shown here:
+
+  cd /Applications/DshBar.app/Contents/Resources
+
+Use --help for all options. If DshBar.app is somewhere else and you run the
+archive's copy, add --app /path/to/DshBar.app.
+
+Claude Code (2.1.335 or newer)
+
+  ./install-claude-code-hooks.sh
+
+  Adds hooks to ~/.claude/settings.json and keeps your own hooks. Restart
+  Claude Code afterwards. Add --statusline wrap to also show context use; your
+  existing status line keeps working.
+
+Codex (0.177.4 or newer; older versions work with fewer states)
+
+  ./install-codex-hooks.sh
+
+  Adds hooks to ~/.codex/hooks.json. Then open Codex, run /hooks and trust the
+  DshBar entries. Codex skips untrusted hooks without telling you.
+
+DeepSeek Harness (0.3.0-rc.4, 0.3.0-rc.5 or 0.4.0-alpha.1)
+
+  ./install-harness-plugin.sh
+
+  For the Desktop app, open it once and quit it first. Outside the Desktop
+  app, pnpm must be on your PATH, because `dsh plugin` uses it. Restart
+  Harness afterwards. See section 3 for where it installs.
+
+Command line
+
+  ./install-cli.sh
+
+  Links the dshbar command into /usr/local/bin, or into ~/.local/bin if that
+  is not writable. It tells you if the folder is not on your PATH.
+
+3. Harness plugin details
+-------------------------
+
+Where it installs:
+
+  * With the DeepSeek Harness Desktop app in /Applications or ~/Applications,
+    it uses the app's own dsh and the home ${DSH_HOME:-$HOME/.dsh}.
+    DSHRS_DESKTOP_APP sets another app path.
+  * Without that app, or with DSHRS_HARNESS=managed, it uses the runtime that
+    dshrs manages in ~/Library/Application Support/dshrs. dshrs is an optional
+    terminal frontend for Harness. Run `dshrs setup` first.
+
+Options:
+
+  --app PATH       DshBar.app to install from
+  --dsh PATH       Harness dsh executable
+  --home PATH      Harness home
+  --profile NAME   Harness profile. By default, the Desktop app's own profile,
+                   plus sdk if it exists. Without the Desktop app, sdk.
+  --root PATH      dshrs managed root; selects the managed layout
+  --uninstall      remove the plugin and its copies
+
+The installer checks `dsh --version` first and refuses any version not
+listed in section 2 without changing your profile. If your Harness is newer,
+wait for a DshBar release that supports it. For an outdated managed runtime,
+run:
+
+  DSHRS_HARNESS=managed dshrs setup
+
+It installs a copy of the plugin and its helper under
+~/Library/Application Support/DshBar/, so moving the app does not break it.
+The copy has its own cordis.patch.yml; yours is not changed. If an upgrade
+fails, the previous copy is restored, or the command to restore it is printed.
+
+4. Update
+---------
+
+Run the install command again, or quit DshBar and replace the app. Then choose
+Update next to each agent in the popover, or run its installer again, and
+restart those agents. The app and its helper copies are updated separately.
+
+Upgrading from 0.1 or 0.2: early dshrs builds (then called dshline-rust) had
+their own exporter, enabled by DSHLINE_STATUS_EXPORT=1. Remove that variable
+from your shell profile before installing the plugin, or each session appears
+twice.
+
+5. Uninstall
+------------
+
+Run the installers you used with --uninstall, before deleting the app:
+
+  cd /Applications/DshBar.app/Contents/Resources
+  ./install-claude-code-hooks.sh --uninstall
+  ./install-codex-hooks.sh --uninstall
+  ./install-harness-plugin.sh --uninstall
+  ./install-cli.sh --uninstall
+
+If you installed the Harness plugin with --home, --profile or --root, or the
+command with --bin, pass the same options again. Then turn off Launch at login
+if you use it, choose Quit in the popover, and delete DshBar.app.
+
+These files remain. You can delete them:
+
+  ~/Library/Application Support/DshBar          helper copies, turn history
+  ~/Library/Caches/dsh-status-v2                live status records
+  ~/Library/Caches/dshline-rust-status-v1       records from old dshrs builds
+  ~/Library/Group Containers/group.dev.dshline.dshbar   widget status
+  ~/Library/Preferences/dev.dshline.dshbar.plist
+
+Do not delete the first folder while an agent is still connected: its hooks
+run the helper stored there.

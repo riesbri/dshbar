@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    name: Shell checks and plugin tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Check shell syntax
+        run: |
+          bash -n build-app.sh
+          sh -n install.sh
+          for script in scripts/*.sh; do
+            sh -n "$script"
+          done
+      - name: ShellCheck
+        run: shellcheck --severity=warning --exclude=SC1007,SC2088,SC2209 build-app.sh install.sh scripts/*.sh
+      - name: Homebrew cask template test
+        run: sh scripts/test-homebrew-cask.sh
+      # Tests that need the compiled macOS helper skip here and run in the macOS job.
+      - name: Harness plugin unit tests
+        # The helper trust test needs a temp directory without world-writable ancestors.
+        run: |
+          sudo install -d -o "$(id -un)" -m 700 /opt/dshbar-tmp
+          cd plugin && TMPDIR=/opt/dshbar-tmp node --test test/*.test.js
+
+  build:
+    name: Swift tests, bundle and release archive
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Test
+        run: |
+          swift build --product dshbar-status-writer
+          ./build-app.sh --test
+      - name: Build and verify bundle
+        run: |
+          ./build-app.sh
+          codesign --verify --strict .build/DshBar.app
+          codesign --verify --strict .build/DshBar.app/Contents/Helpers/dshbar-status-writer
+          codesign --verify --strict .build/DshBar.app/Contents/Helpers/dshbar
+          codesign --verify --strict .build/DshBar.app/Contents/PlugIns/DshBarWidget.appex
+          test -x .build/DshBar.app/Contents/MacOS/DshBar
+          test -x .build/DshBar.app/Contents/PlugIns/DshBarWidget.appex/Contents/MacOS/DshBarWidget
+          test -f .build/DshBar.app/Contents/PlugIns/DshBarWidget.appex/Contents/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' .build/DshBar.app/Contents/PlugIns/DshBarWidget.appex/Contents/Info.plist)" = dev.dshline.dshbar.widget
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' .build/DshBar.app/Contents/PlugIns/DshBarWidget.appex/Contents/Info.plist)" = com.apple.widgetkit-extension
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' .build/DshBar.app/Contents/Info.plist)" = "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' .build/DshBar.app/Contents/PlugIns/DshBarWidget.appex/Contents/Info.plist)"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' .build/DshBar.app/Contents/Info.plist)" = "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' .build/DshBar.app/Contents/PlugIns/DshBarWidget.appex/Contents/Info.plist)"
+          test -x .build/DshBar.app/Contents/Helpers/dshbar-status-writer
+          test -x .build/DshBar.app/Contents/Helpers/dshbar
+          test -x .build/DshBar.app/Contents/Resources/install-harness-plugin.sh
+          test -x .build/DshBar.app/Contents/Resources/install-claude-code-hooks.sh
+          test -x .build/DshBar.app/Contents/Resources/install-codex-hooks.sh
+          test -x .build/DshBar.app/Contents/Resources/install-cli.sh
+          cmp .build/DshBar.app/Contents/Resources/install-cli.sh scripts/install-cli.sh
+          test -f .build/DshBar.app/Contents/Resources/INSTALL.txt
+          test -f .build/DshBar.app/Contents/Resources/harness-plugin/package.json
+          test -f .build/DshBar.app/Contents/Resources/harness-plugin/src/index.js
+          cmp .build/DshBar.app/Contents/Resources/install-harness-plugin.sh scripts/install-harness-plugin.sh
+          cmp .build/DshBar.app/Contents/Resources/install-claude-code-hooks.sh scripts/install-claude-code-hooks.sh
+          cmp .build/DshBar.app/Contents/Resources/install-codex-hooks.sh scripts/install-codex-hooks.sh
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' .build/DshBar.app/Contents/Info.plist)" = true
+      - name: Build and verify release archive
+        run: |
+          ./build-app.sh --release 0.0.0-ci
+          unzip -l DshBar-0.0.0-ci-arm64.zip
+          shasum -a 256 -c DshBar-0.0.0-ci-arm64.zip.sha256
+          sh scripts/test-install.sh DshBar-0.0.0-ci-arm64.zip
+      - name: Claude Code installer smoke test
+        run: |
+          sh scripts/test-claude-installer.sh
+      - name: Codex installer smoke test
+        run: |
+          sh scripts/test-codex-installer.sh
+      - name: CLI against a synthetic status directory
+        run: |
+          sh scripts/test-cli.sh
+      - name: Harness plugin unit tests
+        run: |
+          swift build --product dshbar-status-writer
+          cd plugin && node --test test/*.test.js
