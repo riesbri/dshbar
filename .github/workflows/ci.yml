@@ -35,8 +35,9 @@ jobs:
       - name: Harness plugin unit tests
         # The helper trust test needs a temp directory without world-writable ancestors.
         run: |
-          sudo install -d -o "$(id -un)" -m 700 /opt/dshbar-tmp
-          cd plugin && TMPDIR=/opt/dshbar-tmp node --test test/*.test.js
+          stat -c "%A %U %n" / /opt /var /var/lib
+          sudo install -d -o "$(id -un)" -m 700 /var/lib/dshbar-tmp
+          cd plugin && TMPDIR=/var/lib/dshbar-tmp node --test test/*.test.js
 
   build:
     name: Swift tests, bundle and release archive
